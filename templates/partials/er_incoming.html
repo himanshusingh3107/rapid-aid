@@ -1,0 +1,30 @@
+{% if not rows %}
+<p class="text-xs text-slate-500">No incoming emergency patients in queue.</p>
+{% else %}
+{% for item in rows %}
+<div class="border border-slate-200 rounded-lg p-3 bg-slate-50 space-y-2 text-xs">
+  <div class="flex items-center justify-between">
+    <span class="font-bold text-slate-900">#{{ item.req.id }} {{ item.req.emergency_type.value }} &bull; {{ item.req.severity.value }}</span>
+    <span class="px-2 py-0.5 rounded-full font-bold {{ item.badge_class }}">{{ item.req.status.value }}</span>
+  </div>
+  <div class="text-slate-600">
+    Target ER: <b>{{ item.hosp.name if item.hosp else 'N/A' }}</b> |
+    Unit: <b>{{ item.amb.vehicle_no if item.amb else 'N/A' }}</b> |
+    ETA: <b class="text-[#dc2626]">{{ item.req.eta_minutes }}m</b>
+  </div>
+  {% if item.req.vitals_json %}
+  <div class="bg-white border border-red-200 rounded p-2 grid grid-cols-4 gap-1 text-center font-mono">
+    <div><span class="text-[10px] text-slate-400 block">BP</span><b>{{ item.req.vitals_json.bp }}</b></div>
+    <div><span class="text-[10px] text-slate-400 block">PULSE</span><b>{{ item.req.vitals_json.pulse }}</b></div>
+    <div><span class="text-[10px] text-slate-400 block">SpO2</span><b class="text-[#dc2626]">{{ item.req.vitals_json.spo2 }}%</b></div>
+    <div><span class="text-[10px] text-slate-400 block">GCS</span><b>{{ item.req.vitals_json.gcs }}/15</b></div>
+    {% if item.req.vitals_json.notes %}
+    <div class="col-span-4 text-left font-sans text-[11px] text-slate-600 pt-1 border-t border-slate-100">{{ item.req.vitals_json.notes }}</div>
+    {% endif %}
+  </div>
+  {% else %}
+  <div class="text-slate-400 italic">Awaiting EMT vitals telemetry...</div>
+  {% endif %}
+</div>
+{% endfor %}
+{% endif %}

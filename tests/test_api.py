@@ -223,3 +223,60 @@ def test_request_route_endpoint_and_resample(monkeypatch: pytest.MonkeyPatch) ->
     )
     assert len(resampled) == 6
     assert resampled[-1] == pytest.approx((28.6400, 77.2200))
+
+
+def test_discover_hospitals_and_ui_panels(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _mock_discover(**_kwargs: object) -> list[dict[str, object]]:
+        return [
+            {
+                "name": "Scroll Civil Hospital",
+                "type": "Govt",
+                "lat": 31.2510,
+                "lng": 75.5510,
+                "icu_beds": 0,
+                "general_beds": 5,
+                "ventilators": 0,
+                "specialists": ["General"],
+            },
+            {
+                "name": "Scroll Heart Institute",
+                "type": "Private",
+                "lat": 31.2550,
+                "lng": 75.5550,
+                "icu_beds": 3,
+                "general_beds": 6,
+                "ventilators": 2,
+                "specialists": ["Cardiologist", "Trauma"],
+            },
+        ]
+
+    monkeypatch.setattr("routes.hospital_routes.discover_hospitals_in_bounds", _mock_discover)
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            discover_resp = await client.post(
+                "/api/hospitals/discover",
+                json={
+                    "south": 31.20,
+                    "west": 75.50,
+                    "north": 31.30,
+                    "east": 75.60,
+                    "center_lat": 31.25,
+                    "center_lng": 75.55,
+                },
+            )
+            assert discover_resp.status_code == 200
+            data = discover_resp.json()
+            assert data["updated"] is True
+            names = [h["name"] for h in data["state"]["hospitals"]]
+            assert "Scroll Heart Institute" in names
+
+            panels_resp = await client.get("/api/ui/panels")
+            assert panels_resp.status_code == 200
+            panels = panels_resp.json()
+            assert "Scroll Heart Institute" in panels["hospital_cards_html"]
+            assert panels["kpis"]["icu"] == 3
+
+    asyncio.run(_run())

@@ -263,3 +263,56 @@ def reset_database(
             center_lat,
             center_lng,
         )
+
+
+def replace_grid_with_hospitals(
+    connection: sqlite3.Connection,
+    hospitals: list[HospitalSeed],
+    center_lat: float,
+    center_lng: float,
+) -> None:
+    """Replace hospitals and recenter ambulances when no active dispatch is running."""
+    connection.execute("DELETE FROM emergency_requests;")
+    connection.execute("DELETE FROM ambulances;")
+    connection.execute("DELETE FROM hospitals;")
+    connection.execute(
+        "DELETE FROM sqlite_sequence WHERE name IN ('emergency_requests', 'ambulances', 'hospitals');"
+    )
+    for hospital in hospitals:
+        connection.execute(
+            """
+            INSERT INTO hospitals (name, type, lat, lng, icu_beds, general_beds, ventilators, specialists)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                hospital["name"],
+                hospital["type"],
+                hospital["lat"],
+                hospital["lng"],
+                hospital["icu_beds"],
+                hospital["general_beds"],
+                hospital["ventilators"],
+                json.dumps(hospital["specialists"]),
+            ),
+        )
+
+    for ambulance in SEED_AMBULANCES:
+        amb_lat, amb_lng = _offset_coords(
+            ambulance["lat"],
+            ambulance["lng"],
+            center_lat,
+            center_lng,
+        )
+        connection.execute(
+            """
+            INSERT INTO ambulances (vehicle_no, type, lat, lng, status, current_request_id)
+            VALUES (?, ?, ?, ?, ?, NULL)
+            """,
+            (
+                ambulance["vehicle_no"],
+                ambulance["type"],
+                amb_lat,
+                amb_lng,
+                ambulance["status"],
+            ),
+        )

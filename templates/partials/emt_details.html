@@ -1,0 +1,15 @@
+{% if not req %}
+No emergency requests available yet. Trigger an SOS from the Citizen tab.
+{% else %}
+<div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2 text-xs">
+  <div class="flex items-center justify-between">
+    <span class="font-bold text-slate-900">Unit: {{ amb.vehicle_no if amb else 'N/A' }}</span>
+    <span class="px-2 py-0.5 rounded-full font-bold {{ badge_class }}">{{ req.status.value }}</span>
+  </div>
+  <div>
+    Destination ER: <b>{{ hosp.name if hosp else 'N/A' }}</b> | ETA:
+    <b class="text-[#dc2626]">{{ req.eta_minutes }} min</b>
+  </div>
+  <div>Patient Case: <b>{{ req.emergency_type.value }}</b> ({{ req.severity.value }})</div>
+</div>
+{% endif %}

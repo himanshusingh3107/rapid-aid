@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rapid-Aid | Smart Emergency Response &amp; Hospital Coordination</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+  />
+  <script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+  ></script>
+  <link rel="stylesheet" href="/static/css/styles.css" />
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+  <!-- Top Command Header -->
+  <header class="bg-[#0f172a] text-white shadow-lg border-b border-slate-800 sticky top-0 z-50">
+    <div class="max-w-[1600px] mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-lg bg-[#dc2626] flex items-center justify-center font-black text-lg tracking-tight shadow-md">
+          +
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg font-bold tracking-tight">RAPID-AID</h1>
+            <span class="text-[11px] uppercase tracking-wider bg-slate-800 text-slate-300 px-2 py-0.5 rounded font-semibold">
+              Faster Respones, Safer Lives.
+            </span>
+          </div>
+          <p class="text-xs text-slate-400">Every Second Matters. Every Life Counts.</p>
+        </div>
+      </div>
+
+      <!-- Role Switcher Bar -->
+      <nav class="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-700" aria-label="Role Switcher">
+        <button
+          id="tab-citizen"
+          onclick="switchRole('citizen')"
+          class="role-tab px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all"
+        >
+          Citizen SOS
+        </button>
+        <button
+          id="tab-emt"
+          onclick="switchRole('emt')"
+          class="role-tab px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all"
+        >
+          Ambulance EMT
+        </button>
+        <button
+          id="tab-hospital"
+          onclick="switchRole('hospital')"
+          class="role-tab px-3.5 py-1.5 rounded-lg text-sm font-semibold transition-all"
+        >
+          Hospital ER Dashboard
+        </button>
+      </nav>
+
+      <!-- Live Sync & Reset -->
+      <div class="flex items-center gap-3">
+        <div id="ws-status" class="flex items-center gap-2 text-xs font-medium px-3 py-1.5 rounded-full bg-slate-800 border border-slate-700">
+          <span id="ws-dot" class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+          <span id="ws-label">Connecting...</span>
+        </div>
+        <button
+          onclick="resetDemo()"
+          class="px-3.5 py-1.5 rounded-lg text-xs font-bold uppercase tracking-wider bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600 transition cursor-pointer"
+        >
+          Reset Demo
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Banner -->
+  <div id="toast-container" class="fixed bottom-4 right-4 z-[9999] flex flex-col gap-2 max-w-sm"></div>
+
+  <!-- Main Workspace -->
+  <main class="max-w-[1600px] w-full mx-auto px-4 py-4 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
+    <!-- Left Column: Live Tactical Map & Network Strip -->
+    <section class="lg:col-span-7 flex flex-col gap-4">
+      <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden flex flex-col flex-1">
+        <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-[#dc2626] animate-pulse"></span>
+            <h2 class="text-sm font-bold text-slate-800 uppercase tracking-wide">
+              Live City Emergency Grid
+            </h2>
+          </div>
+          <div class="flex items-center gap-3 text-xs text-slate-600">
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block"></span> ICU Ready</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block"></span> 0 ICU Beds</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"></span> Ambulance</span>
+            <span class="flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-full bg-[#dc2626] inline-block"></span> SOS Pickup</span>
+          </div>
+        </div>
+        <div class="relative flex-1 min-h-[460px]">
+          <div id="map"></div>
+          <div
+            id="map-hint"
+            class="absolute bottom-3 left-3 z-[400] bg-slate-900/90 text-white text-xs px-3 py-1.5 rounded-lg shadow pointer-events-none"
+          >
+            Tip: Click anywhere on the map in Citizen SOS mode to set pickup coordinates.
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick KPI Summary Strip -->
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div class="bg-white rounded-xl p-3 border border-slate-200 shadow-sm">
+          <p class="text-[11px] font-semibold uppercase text-slate-500">Available ICU Beds</p>
+          <p id="kpi-icu" class="text-2xl font-black text-emerald-600 mt-0.5">0</p>
+        </div>
+        <div class="bg-white rounded-xl p-3 border border-slate-200 shadow-sm">
+          <p class="text-[11px] font-semibold uppercase text-slate-500">Ventilators Ready</p>
+          <p id="kpi-vents" class="text-2xl font-black text-slate-800 mt-0.5">0</p>
+        </div>
+        <div class="bg-white rounded-xl p-3 border border-slate-200 shadow-sm">
+          <p class="text-[11px] font-semibold uppercase text-slate-500">Ambulances Free</p>
+          <p id="kpi-ambs" class="text-2xl font-black text-blue-600 mt-0.5">0</p>
+        </div>
+        <div class="bg-white rounded-xl p-3 border border-slate-200 shadow-sm">
+          <p class="text-[11px] font-semibold uppercase text-slate-500">Active Dispatches</p>
+          <p id="kpi-active" class="text-2xl font-black text-[#dc2626] mt-0.5">0</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Column: Role-Specific Control Panel -->
+    <section class="lg:col-span-5 flex flex-col gap-4">
+      <!-- ROLE 1: CITIZEN SOS -->
+      <div id="panel-citizen" class="role-panel flex flex-col gap-4">
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Request Emergency Dispatch</h2>
+              <p class="text-xs text-slate-500">Capability-matched hospital &amp; nearest ambulance</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-[#dc2626]">
+              1-Click SOS
+            </span>
+          </div>
+
+          <form id="sos-form" onsubmit="submitSos(event)" class="space-y-4">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Emergency Type</label>
+                <select
+                  id="sos-type"
+                  class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#dc2626]"
+                >
+                  <option value="Cardiac">Cardiac (Cardiologist)</option>
+                  <option value="Trauma">Trauma (Trauma)</option>
+                  <option value="Stroke">Stroke (Neurologist)</option>
+                  <option value="General">General (General)</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Severity</label>
+                <select
+                  id="sos-severity"
+                  class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#dc2626]"
+                >
+                  <option value="Critical">Critical (Requires ICU)</option>
+                  <option value="Moderate">Moderate</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                id="btn-locate-me"
+                type="button"
+                onclick="useCurrentLocation()"
+                class="py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs border border-slate-300 transition cursor-pointer"
+              >
+                Use My GPS Location
+              </button>
+              <button
+                id="btn-recenter-grid"
+                type="button"
+                onclick="recenterGridFromPickup()"
+                class="py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs border border-slate-300 transition cursor-pointer"
+              >
+                Move Grid to Map Pin
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              class="w-full py-3.5 px-4 rounded-xl bg-[#dc2626] hover:bg-red-700 text-white font-extrabold text-sm uppercase tracking-wider shadow-md transition cursor-pointer pulse-ring"
+            >
+              Trigger Emergency SOS
+            </button>
+          </form>
+        </div>
+
+        <!-- Citizen Live Tracking Card -->
+        <div id="citizen-tracking-card" class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide mb-3">
+            Live Dispatch Tracker
+          </h3>
+          <div id="citizen-tracking-body" class="text-sm text-slate-500">
+            No active SOS request. Trigger an SOS above to see real-time hospital matching and ambulance tracking.
+          </div>
+        </div>
+      </div>
+
+      <!-- ROLE 2: AMBULANCE EMT -->
+      <div id="panel-emt" class="role-panel hidden flex flex-col gap-4">
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">EMT Dispatch &amp; GPS Telemetry</h2>
+              <p class="text-xs text-slate-500">Manage active pickup, transport &amp; live vitals</p>
+            </div>
+            <select
+              id="emt-request-select"
+              onchange="renderAll()"
+              class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700"
+            ></select>
+          </div>
+
+          <div id="emt-dispatch-details" class="text-sm text-slate-500 mb-4">
+            No emergency requests available yet. Trigger an SOS from the Citizen tab.
+          </div>
+
+          <div id="emt-controls" class="hidden space-y-3">
+            <button
+              onclick="startSimulation()"
+              class="w-full py-2.5 px-4 rounded-lg bg-[#0f172a] hover:bg-slate-800 text-white font-bold text-xs uppercase tracking-wider transition cursor-pointer"
+            >
+              Start Live GPS Simulation (1.5s ticks)
+            </button>
+
+            <div class="grid grid-cols-3 gap-2">
+              <button
+                onclick="updateRequestStatus('PATIENT_PICKED_UP')"
+                class="py-2 px-2 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-xs transition cursor-pointer"
+              >
+                Patient Picked Up
+              </button>
+              <button
+                onclick="updateRequestStatus('EN_ROUTE_HOSPITAL')"
+                class="py-2 px-2 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-900 font-bold text-xs transition cursor-pointer"
+              >
+                En Route ER
+              </button>
+              <button
+                onclick="updateRequestStatus('ADMITTED')"
+                class="py-2 px-2 rounded-lg bg-emerald-100 hover:bg-emerald-200 text-emerald-900 font-bold text-xs transition cursor-pointer"
+              >
+                Admitted
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- EMT Vitals Form -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide">
+              Pre-Hospital Patient Vitals
+            </h3>
+            <button
+              type="button"
+              onclick="fillCriticalVitals()"
+              class="text-xs font-semibold text-[#dc2626] hover:underline cursor-pointer"
+            >
+              Fill Critical Sample
+            </button>
+          </div>
+
+          <form onsubmit="submitVitals(event)" class="space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">BP (mmHg)</label>
+                <input
+                  id="vital-bp"
+                  type="text"
+                  placeholder="90/60"
+                  required
+                  class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">Pulse (BPM)</label>
+                <input
+                  id="vital-pulse"
+                  type="number"
+                  min="20"
+                  max="260"
+                  placeholder="128"
+                  required
+                  class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">SpO2 (%)</label>
+                <input
+                  id="vital-spo2"
+                  type="number"
+                  min="30"
+                  max="100"
+                  placeholder="88"
+                  required
+                  class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-mono"
+                />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-slate-600 mb-1">GCS (3-15)</label>
+                <input
+                  id="vital-gcs"
+                  type="number"
+                  min="3"
+                  max="15"
+                  placeholder="11"
+                  required
+                  class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-600 mb-1">Paramedic Notes</label>
+              <input
+                id="vital-notes"
+                type="text"
+                placeholder="Chest pain radiating to left arm, IV access established"
+                class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-sm"
+              />
+            </div>
+            <button
+              type="submit"
+              class="w-full py-2.5 px-4 rounded-lg bg-[#dc2626] hover:bg-red-700 text-white font-bold text-xs uppercase tracking-wider transition cursor-pointer"
+            >
+              Transmit Vitals to ER
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ROLE 3: HOSPITAL ER DASHBOARD -->
+      <div id="panel-hospital" class="role-panel hidden flex flex-col gap-4">
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <div class="flex items-center justify-between mb-3">
+            <div>
+              <h2 class="text-base font-bold text-slate-900">Incoming ER Queue &amp; Live Vitals</h2>
+              <p class="text-xs text-slate-500">Synchronized pre-arrival telemetry &amp; bed locks</p>
+            </div>
+          </div>
+          <div id="er-incoming-list" class="space-y-3 max-h-[280px] overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <h3 class="text-sm font-bold text-slate-800 uppercase tracking-wide mb-3">
+            Hospital Registry &amp; Live Capacity
+          </h3>
+          <div id="hospital-cards" class="space-y-3 max-h-[360px] overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

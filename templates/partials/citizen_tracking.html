@@ -1,0 +1,36 @@
+{% if not req %}
+<p class="text-slate-500">
+  No active SOS request. Trigger an SOS above to see real-time hospital matching and ambulance tracking.
+</p>
+{% else %}
+<div class="space-y-3">
+  <div class="flex items-center justify-between">
+    <span class="font-bold text-slate-900">Request #{{ req.id }} ({{ req.emergency_type.value }} &bull; {{ req.severity.value }})</span>
+    <span class="px-2.5 py-1 rounded-full text-xs font-bold {{ badge_class }}">{{ req.status.value }}</span>
+  </div>
+  <div class="grid grid-cols-2 gap-2 text-xs bg-slate-50 p-3 rounded-lg border border-slate-200">
+    <div>
+      <span class="text-slate-500 block">Assigned Ambulance</span>
+      <span class="font-bold text-slate-900">{{ amb.vehicle_no ~ ' (' ~ amb.type.value ~ ')' if amb else 'Pending' }}</span>
+    </div>
+    <div>
+      <span class="text-slate-500 block">Locked Hospital</span>
+      <span class="font-bold text-slate-900">{{ hosp.name if hosp else 'Pending' }}</span>
+    </div>
+    <div>
+      <span class="text-slate-500 block">Live ETA</span>
+      <span class="font-bold text-[#dc2626] text-sm">{{ req.eta_minutes }} mins</span>
+    </div>
+    <div>
+      <span class="text-slate-500 block">Pickup Coordinates</span>
+      <span class="font-mono text-slate-700">{{ '%.4f'|format(req.pickup_lat) }}, {{ '%.4f'|format(req.pickup_lng) }}</span>
+    </div>
+  </div>
+  {% if req.skipped_hospital_reason %}
+  <div class="bg-amber-50 border border-amber-300 text-amber-950 rounded-lg p-3 text-xs">
+    <strong class="block uppercase tracking-wide text-[11px] mb-0.5">Smart Bypass Audit:</strong>
+    {{ req.skipped_hospital_reason }}
+  </div>
+  {% endif %}
+</div>
+{% endif %}

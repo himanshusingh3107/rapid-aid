@@ -1,0 +1,30 @@
+{% for h in hospitals %}
+{% set icu_badge = 'text-emerald-700 bg-emerald-50 border-emerald-200' if h.icu_beds > 0 else 'text-red-700 bg-red-50 border-red-200' %}
+<div class="border border-slate-200 rounded-lg p-3 bg-white space-y-2">
+  <div class="flex items-center justify-between">
+    <div>
+      <h4 class="text-sm font-bold text-slate-900">{{ h.name }}</h4>
+      <span class="text-[11px] text-slate-500">{{ h.type.value }} &bull; Specialists: {{ h.specialists | join(', ') }}</span>
+    </div>
+    <span class="px-2 py-0.5 rounded text-xs font-bold border {{ icu_badge }}">
+      {{ h.icu_beds }} ICU
+    </span>
+  </div>
+  <div class="grid grid-cols-2 gap-2 pt-1 text-xs">
+    <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded border border-slate-200">
+      <span class="font-semibold text-slate-700">ICU Beds: <b>{{ h.icu_beds }}</b></span>
+      <div class="flex gap-1">
+        <button onclick="adjustBeds({{ h.id }}, -1, 0)" class="w-6 h-6 rounded bg-slate-200 hover:bg-slate-300 font-bold cursor-pointer">-</button>
+        <button onclick="adjustBeds({{ h.id }}, 1, 0)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer">+</button>
+      </div>
+    </div>
+    <div class="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 rounded border border-slate-200">
+      <span class="font-semibold text-slate-700">Vents: <b>{{ h.ventilators }}</b></span>
+      <div class="flex gap-1">
+        <button onclick="adjustBeds({{ h.id }}, 0, -1)" class="w-6 h-6 rounded bg-slate-200 hover:bg-slate-300 font-bold cursor-pointer">-</button>
+        <button onclick="adjustBeds({{ h.id }}, 0, 1)" class="w-6 h-6 rounded bg-slate-800 hover:bg-slate-700 text-white font-bold cursor-pointer">+</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endfor %}

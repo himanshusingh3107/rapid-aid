@@ -139,3 +139,18 @@ class RouteResponse(BaseModel):
     distance_km: float
     duration_minutes: float
     is_road_route: bool
+
+
+class HospitalDiscoverRequest(BaseModel):
+    south: float = Field(ge=-90.0, le=90.0)
+    west: float = Field(ge=-180.0, le=180.0)
+    north: float = Field(ge=-90.0, le=90.0)
+    east: float = Field(ge=-180.0, le=180.0)
+    center_lat: float = Field(ge=-90.0, le=90.0)
+    center_lng: float = Field(ge=-180.0, le=180.0)
+
+
+class HospitalDiscoverResponse(BaseModel):
+    updated: bool
+    reason: Optional[str] = None
+    state: PlatformStateResponse

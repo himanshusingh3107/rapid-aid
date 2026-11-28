@@ -14,6 +14,7 @@ from exceptions import register_exception_handlers
 from routes.hospital_routes import router as hospital_router
 from routes.sos_routes import router as sos_router
 from routes.system_routes import router as system_router
+from routes.ui_routes import router as ui_router
 from routes.ws_routes import router as ws_router
 from services.simulation_service import simulation_manager
 
@@ -25,7 +26,9 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+BASE_DIR = Path(__file__).resolve().parent
+TEMPLATES_DIR = BASE_DIR / "templates"
+STATIC_DIR = BASE_DIR / "static"
 
 
 @asynccontextmanager
@@ -64,6 +67,7 @@ register_exception_handlers(app)
 app.include_router(sos_router)
 app.include_router(hospital_router)
 app.include_router(system_router)
+app.include_router(ui_router)
 app.include_router(ws_router)
 
 if STATIC_DIR.exists():
@@ -72,7 +76,7 @@ if STATIC_DIR.exists():
 
 @app.get("/", include_in_schema=False)
 async def serve_frontend() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(TEMPLATES_DIR / "index.html")
 
 
 if __name__ == "__main__":
