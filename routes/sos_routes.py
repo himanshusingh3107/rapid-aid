@@ -7,11 +7,13 @@ from schemas import (
     EmergencyRequestResponse,
     RequestStatus,
     RequestStatusUpdate,
+    RouteResponse,
     SimulationStartResponse,
     SosCreateRequest,
     VitalsPayload,
 )
 from services.matching_service import dispatch_sos_request
+from services.routing_service import fetch_road_route
 from services.simulation_service import simulation_manager
 from services.websocket_manager import ws_manager
 
@@ -100,4 +102,31 @@ async def simulate_gps_movement(request_id: int) -> SimulationStartResponse:
     return SimulationStartResponse(
         request_id=request_id,
         message=f"Started real-time GPS simulation for emergency request #{request_id}.",
+    )
+
+
+@router.get("/requests/{request_id}/route", response_model=RouteResponse)
+async def get_request_route(request_id: int) -> RouteResponse:
+    with get_db_connection() as connection:
+        req = emergency_repository.get_emergency_request_by_id(connection, request_id)
+        waypoints: list[tuple[float, float]] = []
+
+        if req.ambulance_id is not None and req.status != RequestStatus.ADMITTED:
+            amb = ambulance_repository.get_ambulance_by_id(connection, req.ambulance_id)
+            waypoints.append((amb.lat, amb.lng))
+
+        if req.status in (RequestStatus.REQUESTED, RequestStatus.AMBULANCE_DISPATCHED):
+            waypoints.append((req.pickup_lat, req.pickup_lng))
+
+        if req.hospital_id is not None and req.status != RequestStatus.ADMITTED:
+            hosp = hospital_repository.get_hospital_by_id(connection, req.hospital_id)
+            waypoints.append((hosp.lat, hosp.lng))
+
+    route = await fetch_road_route(waypoints)
+    return RouteResponse(
+        request_id=request_id,
+        coordinates=[[lat, lng] for lat, lng in route.coordinates],
+        distance_km=route.distance_km,
+        duration_minutes=route.duration_minutes,
+        is_road_route=route.is_road_route,
     )

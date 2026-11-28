@@ -167,3 +167,59 @@ def test_websocket_manager_broadcast_and_demo_reset() -> None:
             assert all(amb["status"] == "AVAILABLE" for amb in reset_state["ambulances"])
 
     asyncio.run(_run())
+
+
+def test_request_route_endpoint_and_resample(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services import routing_service
+
+    async def _mock_fetch_road_route(
+        waypoints: list[tuple[float, float]],
+    ) -> routing_service.RoadRouteResult:
+        return routing_service.RoadRouteResult(
+            coordinates=[
+                waypoints[0],
+                (28.6340, 77.2200),
+                waypoints[-1],
+            ],
+            distance_km=2.4,
+            duration_minutes=4.5,
+            is_road_route=True,
+        )
+
+    monkeypatch.setattr("routes.sos_routes.fetch_road_route", _mock_fetch_road_route)
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            missing_resp = await client.get("/api/requests/9999/route")
+            assert missing_resp.status_code == 404
+
+            sos_resp = await client.post(
+                "/api/sos",
+                json={
+                    "emergency_type": "Cardiac",
+                    "severity": "Critical",
+                    "pickup_lat": 28.6315,
+                    "pickup_lng": 77.2167,
+                },
+            )
+            assert sos_resp.status_code == 201
+            req_id = sos_resp.json()["id"]
+
+            route_resp = await client.get(f"/api/requests/{req_id}/route")
+            assert route_resp.status_code == 200
+            route_data = route_resp.json()
+            assert route_data["request_id"] == req_id
+            assert route_data["is_road_route"] is True
+            assert len(route_data["coordinates"]) == 3
+            assert route_data["distance_km"] == 2.4
+
+    asyncio.run(_run())
+
+    resampled = routing_service.resample_route_points(
+        [(28.6300, 77.2100), (28.6350, 77.2150), (28.6400, 77.2200)],
+        num_steps=6,
+    )
+    assert len(resampled) == 6
+    assert resampled[-1] == pytest.approx((28.6400, 77.2200))

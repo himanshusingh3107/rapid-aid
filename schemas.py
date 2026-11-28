@@ -131,3 +131,11 @@ class ResetResponse(BaseModel):
 class SimulationStartResponse(BaseModel):
     request_id: int
     message: str
+
+
+class RouteResponse(BaseModel):
+    request_id: int
+    coordinates: list[list[float]]
+    distance_km: float
+    duration_minutes: float
+    is_road_route: bool

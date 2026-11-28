@@ -394,6 +394,8 @@
       pickupLat: 28.6315,
       pickupLng: 77.2167,
       skipNextPickupClearOnReset: false,
+      cachedRoute: null,
+      routeFetchInFlightKey: null,
       socket: null,
       map: null,
       hospitalMarkers: {},
@@ -545,26 +547,63 @@
         state.map.removeLayer(state.routeLine);
         state.routeLine = null;
       }
-      if (activeRequest) {
+      if (activeRequest && activeRequest.status !== 'ADMITTED') {
         updatePickupPreviewMarker(activeRequest.pickup_lat, activeRequest.pickup_lng);
-        const amb = state.ambulances.find((a) => a.id === activeRequest.ambulance_id);
-        const hosp = state.hospitals.find((h) => h.id === activeRequest.hospital_id);
-        const points = [];
-        if (amb) points.push([amb.lat, amb.lng]);
+        const routeKey = `${activeRequest.id}:${activeRequest.status}`;
         if (
-          activeRequest.status === 'REQUESTED' ||
-          activeRequest.status === 'AMBULANCE_DISPATCHED'
+          state.cachedRoute &&
+          state.cachedRoute.key === routeKey &&
+          state.cachedRoute.coordinates.length >= 2
         ) {
-          points.push([activeRequest.pickup_lat, activeRequest.pickup_lng]);
-        }
-        if (hosp) points.push([hosp.lat, hosp.lng]);
-        if (points.length >= 2) {
-          state.routeLine = L.polyline(points, {
+          state.routeLine = L.polyline(state.cachedRoute.coordinates, {
             color: '#dc2626',
-            weight: 3.5,
-            dashArray: '7, 6',
-            opacity: 0.85,
+            weight: 4.5,
+            dashArray: state.cachedRoute.isRoadRoute ? null : '7, 6',
+            opacity: 0.9,
           }).addTo(state.map);
+        } else {
+          const amb = state.ambulances.find((a) => a.id === activeRequest.ambulance_id);
+          const hosp = state.hospitals.find((h) => h.id === activeRequest.hospital_id);
+          const fallbackPoints = [];
+          if (amb) fallbackPoints.push([amb.lat, amb.lng]);
+          if (
+            activeRequest.status === 'REQUESTED' ||
+            activeRequest.status === 'AMBULANCE_DISPATCHED'
+          ) {
+            fallbackPoints.push([activeRequest.pickup_lat, activeRequest.pickup_lng]);
+          }
+          if (hosp) fallbackPoints.push([hosp.lat, hosp.lng]);
+          if (fallbackPoints.length >= 2) {
+            state.routeLine = L.polyline(fallbackPoints, {
+              color: '#dc2626',
+              weight: 3.5,
+              dashArray: '7, 6',
+              opacity: 0.65,
+            }).addTo(state.map);
+          }
+          loadExactRoadRoute(activeRequest.id, routeKey);
+        }
+      }
+    }
+
+    async function loadExactRoadRoute(requestId, routeKey) {
+      if (state.routeFetchInFlightKey === routeKey) return;
+      state.routeFetchInFlightKey = routeKey;
+      try {
+        const data = await apiFetch(`/api/requests/${requestId}/route`);
+        if (data.coordinates && data.coordinates.length >= 2) {
+          state.cachedRoute = {
+            key: routeKey,
+            coordinates: data.coordinates,
+            isRoadRoute: Boolean(data.is_road_route),
+          };
+          syncMapLayers();
+        }
+      } catch (_err) {
+        // Keep fallback straight-line polyline if road route lookup fails
+      } finally {
+        if (state.routeFetchInFlightKey === routeKey) {
+          state.routeFetchInFlightKey = null;
         }
       }
     }
@@ -801,6 +840,8 @@
           state.ambulances = payload.ambulances || [];
           state.requests = payload.requests || [];
           if (eventType === 'demo_reset') {
+            state.cachedRoute = null;
+            state.routeFetchInFlightKey = null;
             const center = deriveCenterFromHospitals(state.hospitals);
             state.centerLat = center.lat;
             state.centerLng = center.lng;
@@ -821,6 +862,8 @@
             showToast(`Demo grid centered at ${center.lat.toFixed(4)}, ${center.lng.toFixed(4)}.`);
           }
         } else if (eventType === 'sos_created') {
+          state.cachedRoute = null;
+          state.routeFetchInFlightKey = null;
           upsertById(state.requests, payload, true);
           showToast(`SOS #${payload.id} dispatched! ETA ${payload.eta_minutes}m`);
         } else if (eventType === 'vitals_updated' || eventType === 'status_updated') {

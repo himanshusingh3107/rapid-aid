@@ -7,6 +7,7 @@ from exceptions import InvalidStateTransitionError, SimulationConflictError
 from repositories import ambulance_repository, emergency_repository, hospital_repository
 from schemas import AmbulanceStatus, RequestStatus
 from services.matching_service import calculate_haversine_km, estimate_eta_minutes
+from services.routing_service import fetch_road_route, resample_route_points
 from services.websocket_manager import ws_manager
 
 logger = logging.getLogger(__name__)
@@ -163,12 +164,14 @@ class SimulationManager:
         steps: int,
         interval: float,
     ) -> None:
-        for step_index in range(1, steps + 1):
-            progress = step_index / steps
-            current_lat = start_lat + (end_lat - start_lat) * progress
-            current_lng = start_lng + (end_lng - start_lng) * progress
+        route = await fetch_road_route([(start_lat, start_lng), (end_lat, end_lng)])
+        points = resample_route_points(route.coordinates, steps)
+        if not points:
+            return
+
+        for step_index, (current_lat, current_lng) in enumerate(points, start=1):
             remaining_km = calculate_haversine_km(current_lat, current_lng, end_lat, end_lng)
-            remaining_eta = 0.0 if step_index == steps else estimate_eta_minutes(remaining_km)
+            remaining_eta = 0.0 if step_index == len(points) else estimate_eta_minutes(remaining_km)
 
             with get_db_connection() as connection:
                 updated_amb = ambulance_repository.update_ambulance_position_and_status(
