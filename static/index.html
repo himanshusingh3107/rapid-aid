@@ -189,29 +189,23 @@
               </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-3">
-              <div>
-                <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Pickup Latitude</label>
-                <input
-                  id="sos-lat"
-                  type="number"
-                  step="0.0001"
-                  value="28.6315"
-                  required
-                  class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#dc2626]"
-                />
-              </div>
-              <div>
-                <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Pickup Longitude</label>
-                <input
-                  id="sos-lng"
-                  type="number"
-                  step="0.0001"
-                  value="77.2167"
-                  required
-                  class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#dc2626]"
-                />
-              </div>
+            <div class="grid grid-cols-2 gap-2">
+              <button
+                id="btn-locate-me"
+                type="button"
+                onclick="useCurrentLocation()"
+                class="py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs border border-slate-300 transition cursor-pointer"
+              >
+                Use My GPS Location
+              </button>
+              <button
+                id="btn-recenter-grid"
+                type="button"
+                onclick="recenterGridFromPickup()"
+                class="py-2 px-3 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold text-xs border border-slate-300 transition cursor-pointer"
+              >
+                Move Grid to Map Pin
+              </button>
             </div>
 
             <button
@@ -395,6 +389,11 @@
       hospitals: [],
       ambulances: [],
       requests: [],
+      centerLat: 28.6315,
+      centerLng: 77.2167,
+      pickupLat: 28.6315,
+      pickupLng: 77.2167,
+      skipNextPickupClearOnReset: false,
       socket: null,
       map: null,
       hospitalMarkers: {},
@@ -402,6 +401,17 @@
       pickupMarker: null,
       routeLine: null,
     };
+
+    function deriveCenterFromHospitals(hospitals) {
+      if (!hospitals || !hospitals.length) {
+        return { lat: 28.6315, lng: 77.2167 };
+      }
+      const first = hospitals[0];
+      return {
+        lat: Number((first.lat - 0.0013).toFixed(6)),
+        lng: Number((first.lng - 0.0028).toFixed(6)),
+      };
+    }
 
     const STATUS_COLORS = {
       REQUESTED: 'bg-slate-200 text-slate-800',
@@ -452,10 +462,8 @@
 
       state.map.on('click', (event) => {
         if (state.role !== 'citizen') return;
-        const latInput = document.getElementById('sos-lat');
-        const lngInput = document.getElementById('sos-lng');
-        latInput.value = event.latlng.lat.toFixed(4);
-        lngInput.value = event.latlng.lng.toFixed(4);
+        state.pickupLat = Number(event.latlng.lat.toFixed(6));
+        state.pickupLng = Number(event.latlng.lng.toFixed(6));
         updatePickupPreviewMarker(event.latlng.lat, event.latlng.lng);
       });
     }
@@ -793,7 +801,24 @@
           state.ambulances = payload.ambulances || [];
           state.requests = payload.requests || [];
           if (eventType === 'demo_reset') {
-            showToast('Demo state reset to initial seed.');
+            const center = deriveCenterFromHospitals(state.hospitals);
+            state.centerLat = center.lat;
+            state.centerLng = center.lng;
+            state.pickupLat = center.lat;
+            state.pickupLng = center.lng;
+            if (state.map) {
+              state.map.setView([center.lat, center.lng], 13);
+            }
+            if (state.skipNextPickupClearOnReset) {
+              if (state.map) {
+                updatePickupPreviewMarker(center.lat, center.lng);
+              }
+            } else if (state.pickupMarker && state.map) {
+              state.map.removeLayer(state.pickupMarker);
+              state.pickupMarker = null;
+            }
+            state.skipNextPickupClearOnReset = false;
+            showToast(`Demo grid centered at ${center.lat.toFixed(4)}, ${center.lng.toFixed(4)}.`);
           }
         } else if (eventType === 'sos_created') {
           upsertById(state.requests, payload, true);
@@ -811,9 +836,12 @@
     }
 
     async function apiFetch(url, options = {}) {
+      const headers = options.body
+        ? { 'Content-Type': 'application/json', ...(options.headers || {}) }
+        : { ...(options.headers || {}) };
       const response = await fetch(url, {
-        headers: { 'Content-Type': 'application/json' },
         ...options,
+        headers,
       });
       const data = await response.json();
       if (!response.ok) {
@@ -828,8 +856,8 @@
         const payload = {
           emergency_type: document.getElementById('sos-type').value,
           severity: document.getElementById('sos-severity').value,
-          pickup_lat: parseFloat(document.getElementById('sos-lat').value),
-          pickup_lng: parseFloat(document.getElementById('sos-lng').value),
+          pickup_lat: state.pickupLat,
+          pickup_lng: state.pickupLng,
         };
         await apiFetch('/api/sos', { method: 'POST', body: JSON.stringify(payload) });
       } catch (err) {
@@ -906,12 +934,93 @@
       }
     }
 
+    async function recenterGrid(lat, lng, showPickupPin = true) {
+      state.centerLat = lat;
+      state.centerLng = lng;
+      state.pickupLat = lat;
+      state.pickupLng = lng;
+      state.skipNextPickupClearOnReset = showPickupPin;
+
+      try {
+        const res = await apiFetch('/api/reset', {
+          method: 'POST',
+          body: JSON.stringify({ center_lat: lat, center_lng: lng }),
+        });
+        if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+          state.hospitals = res.state.hospitals || [];
+          state.ambulances = res.state.ambulances || [];
+          state.requests = res.state.requests || [];
+          state.skipNextPickupClearOnReset = false;
+          renderAll();
+          showToast(res.message);
+        }
+        if (state.map) {
+          state.map.setView([lat, lng], 14);
+          if (showPickupPin) {
+            updatePickupPreviewMarker(lat, lng);
+          }
+        }
+      } catch (err) {
+        state.skipNextPickupClearOnReset = false;
+        showToast(err.message, true);
+      }
+    }
+
+    function useCurrentLocation() {
+      if (!navigator.geolocation) {
+        showToast('Geolocation is not supported by this browser.', true);
+        return;
+      }
+
+      const btn = document.getElementById('btn-locate-me');
+      const originalLabel = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Locating...';
+
+      navigator.geolocation.getCurrentPosition(
+        async (pos) => {
+          const lat = Number(pos.coords.latitude.toFixed(6));
+          const lng = Number(pos.coords.longitude.toFixed(6));
+          await recenterGrid(lat, lng, true);
+          btn.disabled = false;
+          btn.textContent = originalLabel;
+        },
+        (err) => {
+          btn.disabled = false;
+          btn.textContent = originalLabel;
+          const reason =
+            err.code === 1
+              ? 'Location permission denied. Allow access in Chrome/Edge or click on the map and use Move Grid to Coords.'
+              : err.code === 3
+                ? 'Location request timed out. Try again or click on the map.'
+                : `Location unavailable (${err.message}). Click on the map to set coordinates.`;
+          showToast(reason, true);
+        },
+        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+      );
+    }
+
+    async function recenterGridFromPickup() {
+      await recenterGrid(state.pickupLat, state.pickupLng, true);
+    }
+
     async function resetDemo() {
       try {
-        await apiFetch('/api/reset', { method: 'POST' });
-        if (state.pickupMarker && state.map) {
-          state.map.removeLayer(state.pickupMarker);
-          state.pickupMarker = null;
+        state.skipNextPickupClearOnReset = false;
+        const res = await apiFetch('/api/reset', {
+          method: 'POST',
+          body: JSON.stringify({ center_lat: state.centerLat, center_lng: state.centerLng }),
+        });
+        if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+          state.hospitals = res.state.hospitals || [];
+          state.ambulances = res.state.ambulances || [];
+          state.requests = res.state.requests || [];
+          if (state.pickupMarker && state.map) {
+            state.map.removeLayer(state.pickupMarker);
+            state.pickupMarker = null;
+          }
+          renderAll();
+          showToast(res.message);
         }
       } catch (err) {
         showToast(err.message, true);
@@ -926,6 +1035,14 @@
         state.hospitals = initial.hospitals;
         state.ambulances = initial.ambulances;
         state.requests = initial.requests;
+        const center = deriveCenterFromHospitals(state.hospitals);
+        state.centerLat = center.lat;
+        state.centerLng = center.lng;
+        state.pickupLat = center.lat;
+        state.pickupLng = center.lng;
+        if (state.map) {
+          state.map.setView([center.lat, center.lng], 13);
+        }
         renderAll();
       } catch (err) {
         showToast('Failed to load initial state', true);

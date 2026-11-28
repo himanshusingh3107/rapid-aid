@@ -31,7 +31,15 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 @asynccontextmanager
 async def lifespan(_application: FastAPI) -> AsyncGenerator[None, None]:
     initialize_database()
-    logger.info("%s v%s started.", settings.app_name, settings.app_version)
+    browser_host = "127.0.0.1" if settings.host in ("0.0.0.0", "::", "") else settings.host
+    logger.info(
+        "%s v%s started. Open http://%s:%d (or http://localhost:%d) in your browser.",
+        settings.app_name,
+        settings.app_version,
+        browser_host,
+        settings.port,
+        settings.port,
+    )
     yield
     await simulation_manager.cancel_all()
     logger.info("%s shut down cleanly.", settings.app_name)

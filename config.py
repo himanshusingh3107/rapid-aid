@@ -12,7 +12,7 @@ load_dotenv(BASE_DIR / ".env")
 class Settings(BaseModel):
     app_name: str = "Rapid-Aid Emergency Coordination Platform"
     app_version: str = "1.0.0"
-    host: str = Field(default_factory=lambda: os.getenv("RAPID_AID_HOST", "0.0.0.0"))
+    host: str = Field(default_factory=lambda: os.getenv("RAPID_AID_HOST", "127.0.0.1"))
     port: int = Field(default_factory=lambda: int(os.getenv("RAPID_AID_PORT", "8000")))
     database_path: str = Field(
         default_factory=lambda: os.getenv("RAPID_AID_DB_PATH", str(BASE_DIR / "rapid_aid.db"))

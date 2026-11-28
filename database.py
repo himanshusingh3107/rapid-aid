@@ -3,13 +3,37 @@ import logging
 import sqlite3
 from collections.abc import Generator
 from contextlib import contextmanager
+from typing import TypedDict
 
 from config import get_settings
 from exceptions import DatabaseConnectionError
 
 logger = logging.getLogger(__name__)
 
-SEED_HOSPITALS: list[dict[str, object]] = [
+DEFAULT_CENTER_LAT = 28.6315
+DEFAULT_CENTER_LNG = 77.2167
+
+
+class HospitalSeed(TypedDict):
+    name: str
+    type: str
+    lat: float
+    lng: float
+    icu_beds: int
+    general_beds: int
+    ventilators: int
+    specialists: list[str]
+
+
+class AmbulanceSeed(TypedDict):
+    vehicle_no: str
+    type: str
+    lat: float
+    lng: float
+    status: str
+
+
+SEED_HOSPITALS: list[HospitalSeed] = [
     {
         "name": "City Civil Hospital",
         "type": "Govt",
@@ -52,7 +76,7 @@ SEED_HOSPITALS: list[dict[str, object]] = [
     },
 ]
 
-SEED_AMBULANCES: list[dict[str, object]] = [
+SEED_AMBULANCES: list[AmbulanceSeed] = [
     {
         "vehicle_no": "DL-01-AMB-101",
         "type": "ALS",
@@ -147,8 +171,31 @@ def get_db_connection(db_path: str | None = None) -> Generator[sqlite3.Connectio
             connection.close()
 
 
-def _insert_seed_data(connection: sqlite3.Connection) -> None:
+def _offset_coords(
+    lat: float,
+    lng: float,
+    center_lat: float,
+    center_lng: float,
+) -> tuple[float, float]:
+    if center_lat == DEFAULT_CENTER_LAT and center_lng == DEFAULT_CENTER_LNG:
+        return lat, lng
+    shifted_lat = max(-90.0, min(90.0, round(center_lat + (lat - DEFAULT_CENTER_LAT), 6)))
+    shifted_lng = round(((center_lng + (lng - DEFAULT_CENTER_LNG) + 180.0) % 360.0) - 180.0, 6)
+    return shifted_lat, shifted_lng
+
+
+def _insert_seed_data(
+    connection: sqlite3.Connection,
+    center_lat: float = DEFAULT_CENTER_LAT,
+    center_lng: float = DEFAULT_CENTER_LNG,
+) -> None:
     for hospital in SEED_HOSPITALS:
+        hosp_lat, hosp_lng = _offset_coords(
+            hospital["lat"],
+            hospital["lng"],
+            center_lat,
+            center_lng,
+        )
         connection.execute(
             """
             INSERT INTO hospitals (name, type, lat, lng, icu_beds, general_beds, ventilators, specialists)
@@ -157,8 +204,8 @@ def _insert_seed_data(connection: sqlite3.Connection) -> None:
             (
                 hospital["name"],
                 hospital["type"],
-                hospital["lat"],
-                hospital["lng"],
+                hosp_lat,
+                hosp_lng,
                 hospital["icu_beds"],
                 hospital["general_beds"],
                 hospital["ventilators"],
@@ -167,6 +214,12 @@ def _insert_seed_data(connection: sqlite3.Connection) -> None:
         )
 
     for ambulance in SEED_AMBULANCES:
+        amb_lat, amb_lng = _offset_coords(
+            ambulance["lat"],
+            ambulance["lng"],
+            center_lat,
+            center_lng,
+        )
         connection.execute(
             """
             INSERT INTO ambulances (vehicle_no, type, lat, lng, status, current_request_id)
@@ -175,8 +228,8 @@ def _insert_seed_data(connection: sqlite3.Connection) -> None:
             (
                 ambulance["vehicle_no"],
                 ambulance["type"],
-                ambulance["lat"],
-                ambulance["lng"],
+                amb_lat,
+                amb_lng,
                 ambulance["status"],
             ),
         )
@@ -191,7 +244,11 @@ def initialize_database(db_path: str | None = None) -> None:
             logger.info("Seeded initial hospitals and ambulances into SQLite database.")
 
 
-def reset_database(db_path: str | None = None) -> None:
+def reset_database(
+    db_path: str | None = None,
+    center_lat: float = DEFAULT_CENTER_LAT,
+    center_lng: float = DEFAULT_CENTER_LNG,
+) -> None:
     with get_db_connection(db_path) as connection:
         connection.executescript(SCHEMA_SQL)
         connection.execute("DELETE FROM emergency_requests;")
@@ -200,5 +257,9 @@ def reset_database(db_path: str | None = None) -> None:
         connection.execute(
             "DELETE FROM sqlite_sequence WHERE name IN ('emergency_requests', 'ambulances', 'hospitals');"
         )
-        _insert_seed_data(connection)
-        logger.info("Reset SQLite database back to initial seed state.")
+        _insert_seed_data(connection, center_lat=center_lat, center_lng=center_lng)
+        logger.info(
+            "Reset SQLite database around center=(%.4f, %.4f).",
+            center_lat,
+            center_lng,
+        )

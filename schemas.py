@@ -118,6 +118,11 @@ class PlatformStateResponse(BaseModel):
     requests: list[EmergencyRequestResponse]
 
 
+class ResetLocationRequest(BaseModel):
+    center_lat: float = Field(ge=-90.0, le=90.0)
+    center_lng: float = Field(ge=-180.0, le=180.0)
+
+
 class ResetResponse(BaseModel):
     message: str
     state: PlatformStateResponse

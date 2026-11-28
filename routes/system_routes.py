@@ -1,8 +1,15 @@
-from fastapi import APIRouter
+from typing import Optional
+
+from fastapi import APIRouter, Body
 
 from database import get_db_connection, reset_database
 from repositories import ambulance_repository, emergency_repository, hospital_repository
-from schemas import AmbulanceResponse, PlatformStateResponse, ResetResponse
+from schemas import (
+    AmbulanceResponse,
+    PlatformStateResponse,
+    ResetLocationRequest,
+    ResetResponse,
+)
 from services.simulation_service import simulation_manager
 from services.websocket_manager import ws_manager
 
@@ -37,12 +44,21 @@ async def list_ambulances() -> list[AmbulanceResponse]:
 
 
 @router.post("/reset", response_model=ResetResponse)
-async def reset_demo_state() -> ResetResponse:
+async def reset_demo_state(
+    payload: Optional[ResetLocationRequest] = Body(default=None),
+) -> ResetResponse:
     await simulation_manager.cancel_all()
-    reset_database()
+    if payload is not None:
+        reset_database(center_lat=payload.center_lat, center_lng=payload.center_lng)
+        message = (
+            f"Platform grid centered at ({payload.center_lat:.4f}, {payload.center_lng:.4f})."
+        )
+    else:
+        reset_database()
+        message = "Platform reset to initial seed state."
     fresh_state = _fetch_platform_state()
     await ws_manager.broadcast("demo_reset", fresh_state.model_dump())
     return ResetResponse(
-        message="Platform reset to initial seed state.",
+        message=message,
         state=fresh_state,
     )
