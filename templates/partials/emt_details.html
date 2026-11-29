@@ -3,7 +3,12 @@ No emergency requests available yet. Trigger an SOS from the Citizen tab.
 {% else %}
 <div class="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2 text-xs">
   <div class="flex items-center justify-between">
-    <span class="font-bold text-slate-900">Unit: {{ amb.vehicle_no if amb else 'N/A' }}</span>
+    <span class="font-bold text-slate-900">
+      Unit: {{ amb.vehicle_no if amb else 'N/A' }}
+      {% if amb %}
+      <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold {{ 'bg-red-100 text-[#dc2626]' if amb.type.value == 'ALS' else 'bg-blue-100 text-blue-800' }}">{{ amb.type.value }}</span>
+      {% endif %}
+    </span>
     <span class="px-2 py-0.5 rounded-full font-bold {{ badge_class }}">{{ req.status.value }}</span>
   </div>
   <div>
@@ -11,5 +16,14 @@ No emergency requests available yet. Trigger an SOS from the Citizen tab.
     <b class="text-[#dc2626]">{{ req.eta_minutes }} min</b>
   </div>
   <div>Patient Case: <b>{{ req.emergency_type.value }}</b> ({{ req.severity.value }})</div>
+  {% if amb and amb.type.value == 'BLS' and req.status.value != 'ADMITTED' %}
+  <button
+    type="button"
+    onclick="upgradeToAls()"
+    class="w-full mt-1 py-2 px-3 rounded-lg bg-[#dc2626] hover:bg-red-700 text-white font-bold text-xs uppercase tracking-wider transition cursor-pointer"
+  >
+    Switch Patient to ALS Ambulance
+  </button>
+  {% endif %}
 </div>
 {% endif %}

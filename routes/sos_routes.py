@@ -12,7 +12,7 @@ from schemas import (
     SosCreateRequest,
     VitalsPayload,
 )
-from services.matching_service import dispatch_sos_request
+from services.matching_service import dispatch_sos_request, upgrade_request_to_als
 from services.routing_service import fetch_road_route
 from services.simulation_service import simulation_manager
 from services.websocket_manager import ws_manager
@@ -103,6 +103,22 @@ async def simulate_gps_movement(request_id: int) -> SimulationStartResponse:
         request_id=request_id,
         message=f"Started real-time GPS simulation for emergency request #{request_id}.",
     )
+
+
+@router.post("/requests/{request_id}/upgrade-als", response_model=EmergencyRequestResponse)
+async def upgrade_to_als(request_id: int) -> EmergencyRequestResponse:
+    await simulation_manager.cancel_request(request_id)
+    with get_db_connection() as connection:
+        updated_req, freed_bls, assigned_als, updated_hospitals = upgrade_request_to_als(
+            connection, request_id
+        )
+
+    for hosp in updated_hospitals:
+        await ws_manager.broadcast("hospital_updated", hosp.model_dump())
+    await ws_manager.broadcast("ambulance_moved", freed_bls.model_dump())
+    await ws_manager.broadcast("ambulance_moved", assigned_als.model_dump())
+    await ws_manager.broadcast("status_updated", updated_req.model_dump())
+    return updated_req
 
 
 @router.get("/requests/{request_id}/route", response_model=RouteResponse)

@@ -3,14 +3,21 @@ import math
 import sqlite3
 
 from config import get_settings
-from exceptions import NoAvailableAmbulanceError, NoCapableHospitalError
+from exceptions import (
+    InvalidStateTransitionError,
+    NoAvailableAmbulanceError,
+    NoCapableHospitalError,
+)
 from repositories import ambulance_repository, emergency_repository, hospital_repository
 from schemas import (
     AmbulanceResponse,
+    AmbulanceStatus,
+    AmbulanceType,
     EmergencyRequestResponse,
     EmergencyType,
     HospitalBedUpdateRequest,
     HospitalResponse,
+    RequestStatus,
     SeverityLevel,
     SosCreateRequest,
 )
@@ -112,8 +119,16 @@ def dispatch_sos_request(
             f"No hospital with {required_specialist} capability and required beds is available."
         )
 
+    preferred_type = (
+        AmbulanceType.ALS
+        if sos_payload.severity == SeverityLevel.CRITICAL
+        else AmbulanceType.BLS
+    )
+    preferred_ambulances = [amb for amb in available_ambulances if amb.type == preferred_type]
+    ambulance_pool = preferred_ambulances or available_ambulances
+
     nearest_ambulance = min(
-        available_ambulances,
+        ambulance_pool,
         key=lambda amb: calculate_haversine_km(
             sos_payload.pickup_lat, sos_payload.pickup_lng, amb.lat, amb.lng
         ),
@@ -168,3 +183,158 @@ def dispatch_sos_request(
         skipped_reason_text or "none",
     )
     return created_request, locked_hospital, dispatched_ambulance
+
+
+def upgrade_request_to_als(
+    connection: sqlite3.Connection,
+    request_id: int,
+) -> tuple[
+    EmergencyRequestResponse,
+    AmbulanceResponse,
+    AmbulanceResponse,
+    list[HospitalResponse],
+]:
+    """Switch an active BLS-assigned request to ALS and ensure destination has ICU + ventilator."""
+    req = emergency_repository.get_emergency_request_by_id(connection, request_id)
+    if req.status == RequestStatus.ADMITTED:
+        raise InvalidStateTransitionError(f"Request {request_id} is already ADMITTED.")
+    if req.ambulance_id is None:
+        raise InvalidStateTransitionError(f"Request {request_id} has no assigned ambulance.")
+
+    current_amb = ambulance_repository.get_ambulance_by_id(connection, req.ambulance_id)
+    if current_amb.type == AmbulanceType.ALS:
+        raise InvalidStateTransitionError("Request is already assigned to an ALS unit.")
+
+    als_candidates = [
+        amb
+        for amb in ambulance_repository.list_available_ambulances(connection)
+        if amb.type == AmbulanceType.ALS
+    ]
+    if not als_candidates:
+        raise NoAvailableAmbulanceError("No available ALS ambulance unit for upgrade.")
+
+    in_transit = req.status in (RequestStatus.PATIENT_PICKED_UP, RequestStatus.EN_ROUTE_HOSPITAL)
+    patient_lat = current_amb.lat if in_transit else req.pickup_lat
+    patient_lng = current_amb.lng if in_transit else req.pickup_lng
+
+    nearest_als = min(
+        als_candidates,
+        key=lambda amb: calculate_haversine_km(patient_lat, patient_lng, amb.lat, amb.lng),
+    )
+
+    required_specialist = EMERGENCY_SPECIALIST_MAP[req.emergency_type]
+    updated_hospitals: list[HospitalResponse] = []
+    target_hospital_id = req.hospital_id
+    skipped_reason_text = req.skipped_hospital_reason
+
+    current_hosp = (
+        hospital_repository.get_hospital_by_id(connection, req.hospital_id)
+        if req.hospital_id is not None
+        else None
+    )
+    current_has_icu_and_vent = (
+        current_hosp is not None
+        and current_hosp.icu_beds > 0
+        and current_hosp.ventilators > 0
+        and required_specialist in current_hosp.specialists
+    )
+
+    if current_has_icu_and_vent and current_hosp is not None:
+        updated_hospitals.append(
+            hospital_repository.adjust_hospital_resources(
+                connection,
+                current_hosp.id,
+                HospitalBedUpdateRequest(ventilators_delta=-1),
+            )
+        )
+        target_hospital = current_hosp
+    else:
+        all_hospitals = sorted(
+            hospital_repository.list_hospitals(connection),
+            key=lambda hosp: calculate_haversine_km(patient_lat, patient_lng, hosp.lat, hosp.lng),
+        )
+        matched_hosp: HospitalResponse | None = None
+        skipped_reasons: list[str] = []
+        for hosp in all_hospitals:
+            dist_km = calculate_haversine_km(patient_lat, patient_lng, hosp.lat, hosp.lng)
+            reasons: list[str] = []
+            if hosp.icu_beds <= 0:
+                reasons.append("0 ICU beds")
+            if hosp.ventilators <= 0:
+                reasons.append("0 ventilators")
+            if required_specialist not in hosp.specialists:
+                reasons.append(f"missing {required_specialist} specialist")
+            if not reasons:
+                matched_hosp = hosp
+                break
+            skipped_reasons.append(f"{hosp.name} ({dist_km:.1f} km): {', '.join(reasons)}")
+
+        if matched_hosp is None:
+            raise NoCapableHospitalError(
+                f"No hospital with {required_specialist} capability, ICU beds, and ventilators is available."
+            )
+
+        if current_hosp is not None and current_hosp.id != matched_hosp.id:
+            release_delta = (
+                HospitalBedUpdateRequest(icu_beds_delta=1)
+                if current_hosp.icu_beds > 0
+                else HospitalBedUpdateRequest(general_beds_delta=1)
+            )
+            updated_hospitals.append(
+                hospital_repository.adjust_hospital_resources(connection, current_hosp.id, release_delta)
+            )
+
+        target_hospital = hospital_repository.adjust_hospital_resources(
+            connection,
+            matched_hosp.id,
+            HospitalBedUpdateRequest(icu_beds_delta=-1, ventilators_delta=-1),
+        )
+        updated_hospitals.append(target_hospital)
+        target_hospital_id = target_hospital.id
+        skipped_reason_text = "; ".join(skipped_reasons) if skipped_reasons else None
+
+    to_patient_km = calculate_haversine_km(patient_lat, patient_lng, nearest_als.lat, nearest_als.lng)
+    to_hosp_km = calculate_haversine_km(
+        patient_lat, patient_lng, target_hospital.lat, target_hospital.lng
+    )
+    total_eta = round(estimate_eta_minutes(to_patient_km) + estimate_eta_minutes(to_hosp_km), 1)
+
+    freed_bls = ambulance_repository.update_ambulance_position_and_status(
+        connection,
+        ambulance_id=current_amb.id,
+        lat=current_amb.lat,
+        lng=current_amb.lng,
+        status=AmbulanceStatus.AVAILABLE,
+        clear_request=True,
+    )
+    assigned_als = ambulance_repository.assign_ambulance_to_request(
+        connection,
+        ambulance_id=nearest_als.id,
+        request_id=req.id,
+    )
+    if req.status == RequestStatus.EN_ROUTE_HOSPITAL:
+        assigned_als = ambulance_repository.update_ambulance_position_and_status(
+            connection,
+            ambulance_id=nearest_als.id,
+            lat=nearest_als.lat,
+            lng=nearest_als.lng,
+            status=AmbulanceStatus.EN_ROUTE_HOSPITAL,
+        )
+
+    updated_req = emergency_repository.reassign_request_ambulance(
+        connection,
+        request_id=req.id,
+        new_ambulance_id=assigned_als.id,
+        eta_minutes=total_eta,
+        severity=SeverityLevel.CRITICAL,
+        hospital_id=target_hospital_id,
+        skipped_hospital_reason=skipped_reason_text,
+    )
+    logger.info(
+        "Upgraded request_id=%d from %s (BLS) to %s (ALS), destination=%s.",
+        req.id,
+        freed_bls.vehicle_no,
+        assigned_als.vehicle_no,
+        target_hospital.name,
+    )
+    return updated_req, freed_bls, assigned_als, updated_hospitals

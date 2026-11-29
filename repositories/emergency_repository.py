@@ -117,3 +117,38 @@ def update_request_status(
         (next_status.value, round(max(0.0, resolved_eta), 1), request_id),
     )
     return get_emergency_request_by_id(connection, request_id)
+
+
+def reassign_request_ambulance(
+    connection: sqlite3.Connection,
+    request_id: int,
+    new_ambulance_id: int,
+    eta_minutes: float,
+    severity: SeverityLevel | None = None,
+    hospital_id: int | None = None,
+    skipped_hospital_reason: str | None = None,
+) -> EmergencyRequestResponse:
+    current = get_emergency_request_by_id(connection, request_id)
+    next_severity = severity.value if severity is not None else current.severity.value
+    next_hospital_id = hospital_id if hospital_id is not None else current.hospital_id
+    next_skipped = (
+        skipped_hospital_reason
+        if skipped_hospital_reason is not None
+        else current.skipped_hospital_reason
+    )
+    connection.execute(
+        """
+        UPDATE emergency_requests
+        SET ambulance_id = ?, eta_minutes = ?, severity = ?, hospital_id = ?, skipped_hospital_reason = ?
+        WHERE id = ?
+        """,
+        (
+            new_ambulance_id,
+            round(max(0.0, eta_minutes), 1),
+            next_severity,
+            next_hospital_id,
+            next_skipped,
+            request_id,
+        ),
+    )
+    return get_emergency_request_by_id(connection, request_id)

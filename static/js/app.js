@@ -89,10 +89,19 @@ function initMap() {
   });
 }
 
+let lastBlockedScrollToastAt = 0;
+
 async function discoverHospitalsInViewport() {
   if (!state.map) return;
   const hasActive = state.requests.some((r) => r.status !== 'ADMITTED');
-  if (hasActive) return;
+  if (hasActive) {
+    const now = Date.now();
+    if (now - lastBlockedScrollToastAt > 8000) {
+      lastBlockedScrollToastAt = now;
+      showToast('Active SOS in progress — click Reset Demo or Move Grid to Map Pin to switch areas.');
+    }
+    return;
+  }
 
   const bounds = state.map.getBounds();
   const center = state.map.getCenter();
@@ -114,8 +123,10 @@ async function discoverHospitalsInViewport() {
       state.requests = res.state.requests || [];
       state.centerLat = Number(center.lat.toFixed(6));
       state.centerLng = Number(center.lng.toFixed(6));
-      state.pickupLat = state.centerLat;
-      state.pickupLng = state.centerLng;
+      if (!state.pickupMarker) {
+        state.pickupLat = state.centerLat;
+        state.pickupLng = state.centerLng;
+      }
       renderAll();
     }
   } catch (_err) {
@@ -138,9 +149,21 @@ function updatePickupPreviewMarker(lat, lng) {
   state.pickupMarker.bindPopup(`<b>SOS Pickup</b><br/>${lat.toFixed(4)}, ${lng.toFixed(4)}`);
 }
 
+function getActiveTrackedRequest() {
+  if (state.role === 'emt') {
+    const selectedId = getSelectedEmtId();
+    if (selectedId) {
+      const matched = state.requests.find((r) => r.id === selectedId);
+      if (matched) return matched;
+    }
+  }
+  return state.requests.find((r) => r.status !== 'ADMITTED') || state.requests[0] || null;
+}
+
 function syncMapLayers() {
   if (!state.map) return;
 
+  const activeRequest = getActiveTrackedRequest();
   const activeHospitalIds = new Set(state.hospitals.map((h) => h.id));
   Object.keys(state.hospitalMarkers).forEach((idStr) => {
     const id = Number(idStr);
@@ -168,9 +191,11 @@ function syncMapLayers() {
 
   state.ambulances.forEach((amb) => {
     const bg = amb.status !== 'AVAILABLE' ? '#dc2626' : '#2563eb';
+    const isTracked = activeRequest && activeRequest.ambulance_id === amb.id;
+    const ring = isTracked ? '0 0 0 3px #0f172a, 0 2px 6px rgba(0,0,0,0.4)' : '0 2px 6px rgba(0,0,0,0.3)';
     const icon = L.divIcon({
       className: 'custom-amb-icon',
-      html: `<div style="padding:2px 6px;border-radius:9999px;background:${bg};color:#fff;font-weight:700;font-size:10px;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);white-space:nowrap;">${amb.type}</div>`,
+      html: `<div style="padding:2px 6px;border-radius:9999px;background:${bg};color:#fff;font-weight:700;font-size:10px;border:2px solid #fff;box-shadow:${ring};white-space:nowrap;">${amb.type}</div>`,
       iconSize: [38, 22],
       iconAnchor: [19, 11],
     });
@@ -182,14 +207,13 @@ function syncMapLayers() {
     }
   });
 
-  const activeRequest = state.requests.find((r) => r.status !== 'ADMITTED') || state.requests[0] || null;
   if (state.routeLine) {
     state.map.removeLayer(state.routeLine);
     state.routeLine = null;
   }
   if (activeRequest && activeRequest.status !== 'ADMITTED') {
     updatePickupPreviewMarker(activeRequest.pickup_lat, activeRequest.pickup_lng);
-    const routeKey = `${activeRequest.id}:${activeRequest.status}`;
+    const routeKey = `${activeRequest.id}:${activeRequest.status}:${activeRequest.ambulance_id}`;
     if (state.cachedRoute && state.cachedRoute.key === routeKey && state.cachedRoute.coordinates.length >= 2) {
       state.routeLine = L.polyline(state.cachedRoute.coordinates, {
         color: '#dc2626',
@@ -305,6 +329,11 @@ function connectWebSocket() {
       upsertById(state.hospitals, payload);
     } else if (eventType === 'ambulance_moved') {
       upsertById(state.ambulances, payload);
+    } else if (eventType === 'hospital_arriving_soon') {
+      showToast(
+        `ARRIVING SOON: ${payload.vehicle_no} -> ${payload.hospital_name} (${payload.distance_km} km, ETA ${payload.eta_minutes}m)`,
+        true
+      );
     }
     renderAll();
   };
@@ -323,6 +352,16 @@ async function apiFetch(url, options = {}) {
 async function submitSos(event) {
   event.preventDefault();
   try {
+    const hasActive = state.requests.some((r) => r.status !== 'ADMITTED');
+    const isFarFromGrid =
+      !state.hospitals.length ||
+      state.hospitals.every(
+        (h) => Math.abs(h.lat - state.pickupLat) > 0.15 || Math.abs(h.lng - state.pickupLng) > 0.15
+      );
+    if (!hasActive && isFarFromGrid) {
+      await discoverHospitalsInViewport();
+    }
+
     await apiFetch('/api/sos', {
       method: 'POST',
       body: JSON.stringify({
@@ -362,6 +401,19 @@ async function updateRequestStatus(nextStatus) {
       body: JSON.stringify({ status: nextStatus }),
     });
     showToast(`Status updated to ${nextStatus}`);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function upgradeToAls() {
+  const id = getSelectedEmtId();
+  if (!id) return;
+  try {
+    await apiFetch(`/api/requests/${id}/upgrade-als`, { method: 'POST' });
+    state.cachedRoute = null;
+    state.routeFetchInFlightKey = null;
+    showToast(`Request #${id} upgraded to nearest ALS ambulance.`);
   } catch (err) {
     showToast(err.message, true);
   }

@@ -280,3 +280,158 @@ def test_discover_hospitals_and_ui_panels(monkeypatch: pytest.MonkeyPatch) -> No
             assert panels["kpis"]["icu"] == 3
 
     asyncio.run(_run())
+
+
+def test_arriving_soon_er_alert_at_half_km(monkeypatch: pytest.MonkeyPatch) -> None:
+    from schemas import AmbulanceStatus, RequestStatus
+    from services import routing_service, simulation_service
+
+    broadcast_events: list[tuple[str, dict[str, object]]] = []
+
+    async def _mock_broadcast(event: str, payload: dict[str, object]) -> None:
+        broadcast_events.append((event, payload))
+
+    async def _mock_route(waypoints: list[tuple[float, float]]) -> routing_service.RoadRouteResult:
+        return routing_service.RoadRouteResult(
+            coordinates=list(waypoints),
+            distance_km=1.0,
+            duration_minutes=2.0,
+            is_road_route=False,
+        )
+
+    monkeypatch.setattr(simulation_service.ws_manager, "broadcast", _mock_broadcast)
+    monkeypatch.setattr(simulation_service, "fetch_road_route", _mock_route)
+
+    async def _run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            sos_resp = await client.post(
+                "/api/sos",
+                json={
+                    "emergency_type": "Cardiac",
+                    "severity": "Critical",
+                    "pickup_lat": 28.6315,
+                    "pickup_lng": 77.2167,
+                },
+            )
+            assert sos_resp.status_code == 201
+            created = sos_resp.json()
+            req_id = created["id"]
+            amb_id = created["ambulance_id"]
+
+            manager = simulation_service.simulation_manager
+            manager.arriving_alert_requests.clear()
+            await manager._interpolate_leg(
+                request_id=req_id,
+                ambulance_id=amb_id,
+                start_lat=28.6350,
+                start_lng=77.2090,
+                end_lat=28.6448,
+                end_lng=77.2090,
+                target_status=RequestStatus.EN_ROUTE_HOSPITAL,
+                ambulance_status=AmbulanceStatus.EN_ROUTE_HOSPITAL,
+                steps=4,
+                interval=0.0,
+                hospital_name="Apex Trauma & Heart Center",
+            )
+
+            arriving_events = [p for ev, p in broadcast_events if ev == "hospital_arriving_soon"]
+            assert len(arriving_events) == 1
+            assert arriving_events[0]["request_id"] == req_id
+            assert arriving_events[0]["distance_km"] <= 0.5
+            assert req_id in manager.arriving_alert_requests
+
+            panels_resp = await client.get("/api/ui/panels")
+            assert panels_resp.status_code == 200
+            assert "ARRIVING SOON" in panels_resp.json()["er_incoming_html"]
+            manager.arriving_alert_requests.clear()
+
+    asyncio.run(_run())
+
+
+def test_bls_technician_can_upgrade_patient_to_als() -> None:
+    async def _run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # Pickup right next to DL-01-AMB-103 (BLS at 28.6410, 77.2290)
+            sos_resp = await client.post(
+                "/api/sos",
+                json={
+                    "emergency_type": "General",
+                    "severity": "Moderate",
+                    "pickup_lat": 28.6410,
+                    "pickup_lng": 77.2290,
+                },
+            )
+            assert sos_resp.status_code == 201
+            created = sos_resp.json()
+            req_id = created["id"]
+            assert created["ambulance_id"] == 3
+            assert created["hospital_id"] == 1
+
+            panels_before = (await client.get("/api/ui/panels")).json()
+            assert "Switch Patient to ALS Ambulance" in panels_before["emt_details_html"]
+
+            upgrade_resp = await client.post(f"/api/requests/{req_id}/upgrade-als")
+            assert upgrade_resp.status_code == 200
+            upgraded = upgrade_resp.json()
+            assert upgraded["ambulance_id"] in (1, 2)
+            assert upgraded["severity"] == "Critical"
+            assert upgraded["hospital_id"] == 3
+
+            hospitals = (await client.get("/api/hospitals")).json()
+            city_civil = next(h for h in hospitals if h["id"] == 1)
+            lifeline = next(h for h in hospitals if h["id"] == 3)
+            assert city_civil["general_beds"] == 4
+            assert lifeline["icu_beds"] == 1
+            assert lifeline["ventilators"] == 0
+
+            ambs = (await client.get("/api/ambulances")).json()
+            bls_unit = next(a for a in ambs if a["id"] == 3)
+            als_unit = next(a for a in ambs if a["id"] == upgraded["ambulance_id"])
+            assert bls_unit["status"] == "AVAILABLE"
+            assert bls_unit["current_request_id"] is None
+            assert als_unit["type"] == "ALS"
+            assert als_unit["status"] == "DISPATCHED"
+            assert als_unit["current_request_id"] == req_id
+
+            second_upgrade = await client.post(f"/api/requests/{req_id}/upgrade-als")
+            assert second_upgrade.status_code == 422
+
+    asyncio.run(_run())
+
+
+def test_severity_prefers_bls_for_moderate_and_als_for_critical() -> None:
+    async def _run() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # Pickup right at DL-01-AMB-101 (ALS), yet Moderate should still pick BLS
+            mod_resp = await client.post(
+                "/api/sos",
+                json={
+                    "emergency_type": "General",
+                    "severity": "Moderate",
+                    "pickup_lat": 28.6365,
+                    "pickup_lng": 77.2245,
+                },
+            )
+            assert mod_resp.status_code == 201
+            assert mod_resp.json()["ambulance_id"] == 3
+
+            # Pickup right at DL-01-AMB-103 (BLS), yet Critical should pick ALS
+            crit_resp = await client.post(
+                "/api/sos",
+                json={
+                    "emergency_type": "Cardiac",
+                    "severity": "Critical",
+                    "pickup_lat": 28.6410,
+                    "pickup_lng": 77.2290,
+                },
+            )
+            assert crit_resp.status_code == 201
+            assert crit_resp.json()["ambulance_id"] in (1, 2)
+
+    asyncio.run(_run())

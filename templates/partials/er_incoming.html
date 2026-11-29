@@ -2,10 +2,27 @@
 <p class="text-xs text-slate-500">No incoming emergency patients in queue.</p>
 {% else %}
 {% for item in rows %}
-<div class="border border-slate-200 rounded-lg p-3 bg-slate-50 space-y-2 text-xs">
+{% if item.is_arriving_soon %}
+<div class="border-2 border-[#dc2626] bg-red-50 text-red-950 rounded-lg p-3 text-xs space-y-1 animate-pulse">
+  <div class="font-extrabold uppercase tracking-wide text-[#dc2626]">
+    ARRIVING SOON (&le; 0.5 km) &mdash; Prepare ER Bay
+  </div>
+  <div>
+    Unit <b>{{ item.amb.vehicle_no if item.amb else 'N/A' }}</b> is approaching
+    <b>{{ item.hosp.name if item.hosp else 'Target ER' }}</b>
+    (ETA <b class="text-[#dc2626]">{{ item.req.eta_minutes }}m</b>).
+  </div>
+</div>
+{% endif %}
+<div class="border {{ 'border-[#dc2626] bg-red-50/40' if item.is_arriving_soon else 'border-slate-200 bg-slate-50' }} rounded-lg p-3 space-y-2 text-xs">
   <div class="flex items-center justify-between">
     <span class="font-bold text-slate-900">#{{ item.req.id }} {{ item.req.emergency_type.value }} &bull; {{ item.req.severity.value }}</span>
-    <span class="px-2 py-0.5 rounded-full font-bold {{ item.badge_class }}">{{ item.req.status.value }}</span>
+    <div class="flex items-center gap-1.5">
+      {% if item.is_arriving_soon %}
+      <span class="px-2 py-0.5 rounded-full font-extrabold bg-[#dc2626] text-white">ARRIVING SOON</span>
+      {% endif %}
+      <span class="px-2 py-0.5 rounded-full font-bold {{ item.badge_class }}">{{ item.req.status.value }}</span>
+    </div>
   </div>
   <div class="text-slate-600">
     Target ER: <b>{{ item.hosp.name if item.hosp else 'N/A' }}</b> |

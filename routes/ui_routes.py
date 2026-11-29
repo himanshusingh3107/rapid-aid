@@ -7,6 +7,7 @@ from fastapi.templating import Jinja2Templates
 from database import get_db_connection
 from repositories import ambulance_repository, emergency_repository, hospital_repository
 from schemas import AmbulanceStatus, RequestStatus
+from services.simulation_service import simulation_manager
 
 router = APIRouter(prefix="/api/ui", tags=["UI Partials"])
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent.parent / "templates"))
@@ -58,6 +59,7 @@ async def render_ui_panels(selected_request_id: Optional[int] = Query(default=No
             "hosp": hosp_by_id.get(req.hospital_id) if req.hospital_id else None,
             "amb": amb_by_id.get(req.ambulance_id) if req.ambulance_id else None,
             "badge_class": STATUS_BADGE_CLASSES.get(req.status, "bg-slate-200 text-slate-800"),
+            "is_arriving_soon": req.id in simulation_manager.arriving_alert_requests,
         }
         for req in requests
     ]
